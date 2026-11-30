@@ -257,7 +257,7 @@ public class VaultServiceTest extends BaseServiceTest {
 
         ResponseEntity<?> response = vaultService.bootstrapEnvFile(testBootstrapService, testEnvironment.getName(), mockFile, "invalidBootstrapToken");
 
-        Assertions.assertEquals(400, response.getStatusCode().value());
+        Assertions.assertEquals(403, response.getStatusCode().value());
     }
 
     @Test
@@ -329,7 +329,7 @@ public class VaultServiceTest extends BaseServiceTest {
 
         ResponseEntity<?> response = vaultService.getUsersByService(testService.getName());
 
-        Assertions.assertEquals(400, response.getStatusCode().value());
+        Assertions.assertEquals(403, response.getStatusCode().value());
     }
 
     @Test
@@ -373,6 +373,7 @@ public class VaultServiceTest extends BaseServiceTest {
         ServiceUserRequest serviceUserRequest = new ServiceUserRequest();
         serviceUserRequest.setServiceName(testService.getName());
         serviceUserRequest.setUsername("testUser");
+        serviceUserRequest.setRole(ServiceUserRole.MAINTAINER);
 
         ResponseEntity<?> response = vaultService.addUserToService(serviceUserRequest);
 
