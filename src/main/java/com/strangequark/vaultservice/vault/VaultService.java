@@ -30,6 +30,8 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -108,7 +110,7 @@ public class VaultService {
             return new ServiceUser(service, null, ServiceUserRole.OWNER);
 
         return serviceUserRepository.findByUserIdAndServiceId(UUID.fromString(jwtUtility.extractId()), service.getId())
-                .orElseThrow(() -> new RuntimeException("Requesting user does not have access to this service"));
+                .orElseThrow(() -> new AccessDeniedException("Requesting user does not have access to this service"));
     }
 
     private String getUserId() {
@@ -137,6 +139,9 @@ public class VaultService {
     @Transactional
     public ResponseEntity<?> createService(String serviceName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             LOGGER.info("Attempting to create service");
 
             if(serviceRepository.findByName(serviceName).isPresent()) {
@@ -160,27 +165,38 @@ public class VaultService {
 
             LOGGER.info("New service successfully created");
             return ResponseEntity.ok("New service successfully created");
-        } catch (Exception ex) {
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to create service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to create service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to create service"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> createEnvironment(String serviceName, String environmentName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+
             LOGGER.info("Attempting to create environment");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             // Ensure that the request user has the OWNER or MAINTAINER role
             if ((requestingUser.getRole() != ServiceUserRole.OWNER && requestingUser.getRole() != ServiceUserRole.MANAGER)) {
-                throw new RuntimeException("Only service users with OWNER or MANAGER roles can create environments");
+                throw new AccessDeniedException("Only service users with OWNER or MANAGER roles can create environments");
             }
 
             if(environmentRepository.findByNameAndServiceId(environmentName, service.getId()).isPresent()) {
@@ -204,20 +220,39 @@ public class VaultService {
 
             LOGGER.info("New environment successfully created");
             return ResponseEntity.ok(new EnvironmentResponse(environment.getName(), new ArrayList<>()));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to create environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to create environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to create environment: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to create environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to create environment"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> getService(String serviceName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             LOGGER.debug("Attempting to get service");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
@@ -228,20 +263,35 @@ public class VaultService {
                 environmentNames.add(environment.getName());
 
             return ResponseEntity.ok(new ServiceResponse(service.getName(), environmentNames));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get service"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> getEnvironmentsByService(String serviceName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             LOGGER.debug("Attempting to get environments by service");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
@@ -254,26 +304,43 @@ public class VaultService {
 
             LOGGER.debug("Successfully retrieved all environments by service");
             return ResponseEntity.ok(environmentNames);
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get environments by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get environments by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get environments by service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get environments by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get environments by service"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> getEnvironment(String serviceName, String environmentName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+
             LOGGER.debug("Attempting to get environment");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             List<VariableResponse> variables = variableRepository.findByEnvironmentId(environment.getId())
                     .stream()
@@ -281,20 +348,35 @@ public class VaultService {
                     .toList();
 
             return ResponseEntity.ok(new EnvironmentResponse(environment.getName(), variables));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get environment: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get environment"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> getVariablesByService(String serviceName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             LOGGER.debug("Attempting to get variables by service");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
@@ -305,26 +387,43 @@ public class VaultService {
                     .toList();
 
             return ResponseEntity.ok(variables);
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get variables by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get variables by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get variables by service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get variables by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get variables by service"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> getVariablesByEnvironment(String serviceName, String environmentName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+
             LOGGER.debug("Attempting to get variables by environment");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             List<VariableResponse> variables = variableRepository.findByEnvironmentId(environment.getId())
                     .stream()
@@ -332,51 +431,89 @@ public class VaultService {
                     .toList();
 
             return ResponseEntity.ok(variables);
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get variables by environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get variables by environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get variables by environment: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get variables by environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get variables by environment"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> getVariableByName(String serviceName, String environmentName, String variableName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(variableName == null || variableName.isBlank())
+                throw new IllegalArgumentException("Variable name is required");
+
             LOGGER.debug("Attempting to get variable by name");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             Variable variable = variableRepository.findByEnvironmentIdAndKey(environment.getId(), variableName)
-                    .orElseThrow(() -> new RuntimeException("Variable not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Variable not found"));
 
             return ResponseEntity.ok(new VariableResponse(variable));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get variable by name: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get variable by name: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get variable by name: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get variable by name: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get variable by name"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> addVariable(String serviceName, String environmentName, VariableRequest variableRequest) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(variableRequest == null)
+                throw new IllegalArgumentException("Variable is required");
+
             LOGGER.info("Attempting to add variable");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             dotenvUtility.validateKeyAndValue(variableRequest.getKey(), variableRequest.getValue());
 
@@ -404,31 +541,54 @@ public class VaultService {
 
             LOGGER.info("New variable successfully added");
             return ResponseEntity.ok(new VariableResponse(variable));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to add variable: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to add variable"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> updateVariable(String serviceName, String environmentName, VariableRequest variableRequest) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(variableRequest == null)
+                throw new IllegalArgumentException("Variable is required");
+
             LOGGER.info("Attempting to update variable");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             dotenvUtility.validateKeyAndValue(variableRequest.getKey(), variableRequest.getValue());
 
             Variable var = variableRepository.findByEnvironmentIdAndKey(environment.getId(), variableRequest.getKey())
-                    .orElseThrow(() -> new RuntimeException("Variable not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Variable not found"));
 
             var.setValue(variableRequest.getValue());
             var.setLastUpdatedBy(requestingUser.getUserId());
@@ -445,26 +605,49 @@ public class VaultService {
 
             LOGGER.info("Variable successfully updated");
             return ResponseEntity.ok(new VariableResponse(var));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to update variable: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to update variable"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> updateVariables(String serviceName, String environmentName, List<VariableRequest> variables) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(variables == null || variables.stream().anyMatch(Objects::isNull))
+                throw new IllegalArgumentException("Variable list and its entries are required");
+
             LOGGER.info("Attempting to update list of variables");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             for(VariableRequest variable : variables)
                 dotenvUtility.validateKeyAndValue(variable.getKey(), variable.getValue());
@@ -497,10 +680,26 @@ public class VaultService {
 
             LOGGER.info("Variables successfully updated");
             return skippedVars.isEmpty() ? ResponseEntity.ok("All variables updated successfully") : ResponseEntity.ok("Skipped variables: " + skippedVars);
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update multiple variables: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update multiple variables: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to update multiple variables: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update multiple variables: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to update multiple variables"));
         }
     }
 
@@ -509,14 +708,21 @@ public class VaultService {
         LOGGER.info("Attempting to upload env file");
 
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(file == null || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank())
+                throw new IllegalArgumentException("Env file is required");
+
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             String fileExtension = file.getOriginalFilename().substring(file.getOriginalFilename().lastIndexOf(".") + 1);
             if (!fileExtension.equals("env")) {
@@ -534,7 +740,7 @@ public class VaultService {
                         } catch (Exception ex) {
                             LOGGER.error("Failed to decrypt a key while adding env file: " + ex.getMessage());
                             LOGGER.debug("Stack trace: ", ex);
-                            return null;
+                            throw new IllegalStateException("Unable to read existing variable key", ex);
                         }
                     })
                     .filter(Objects::nonNull)
@@ -576,29 +782,47 @@ public class VaultService {
 
             LOGGER.info("File processed: " + added + " variables added, " + skipped + " skipped.");
             return ResponseEntity.ok("Variables added: " + added + ", Skipped: " + skipped);
-        } catch (IllegalArgumentException ex) {
-            LOGGER.error("Failed to add env file: " + ex.getMessage());
-            return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to add env file: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(500).body(new ErrorResponse(ex.getMessage()));
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to add env file"));
         }
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<?> downloadEnvFile(String serviceName, String environmentName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+
             LOGGER.info("Attempting to download .env file");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             List<Variable> decryptedVariables = variableRepository.findByEnvironmentId(environment.getId());
 
@@ -627,29 +851,48 @@ public class VaultService {
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .contentLength(envBytes.length)
                     .body(resource);
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
             LOGGER.error("Failed to download env file: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(500).body(new ErrorResponse(ex.getMessage()));
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to download env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to download env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to download env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to download env file"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> deleteVariable(String serviceName, String environmentName, String variableName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(variableName == null || variableName.isBlank())
+                throw new IllegalArgumentException("Variable name is required");
+
             LOGGER.info("Attempting to delete variable");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             getRequestingUser(service);
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             Variable variable = variableRepository.findByEnvironmentIdAndKey(environment.getId(), variableName)
-                    .orElseThrow(() -> new RuntimeException("Variable not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Variable not found"));
 
             variableRepository.deleteById(variable.getId());
 
@@ -664,31 +907,52 @@ public class VaultService {
 
             LOGGER.info("Variable successfully deleted");
             return ResponseEntity.ok("Variable successfully deleted");
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to delete variable: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete variable: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to delete variable"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> deleteEnvironment(String serviceName, String environmentName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+
             LOGGER.info("Attempting to delete environment");
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             // Ensure that the request user has the OWNER or MANAGER role
             if (requestingUser.getRole() != ServiceUserRole.OWNER && requestingUser.getRole() != ServiceUserRole.MANAGER) {
-                throw new RuntimeException("Only service users with OWNER or MANAGER roles can delete environments");
+                throw new AccessDeniedException("Only service users with OWNER or MANAGER roles can delete environments");
             }
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             environmentRepository.delete(environment);
 
@@ -703,27 +967,46 @@ public class VaultService {
 
             LOGGER.info("Environment successfully deleted");
             return ResponseEntity.ok("Environment successfully deleted");
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to delete environment: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete environment: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to delete environment"));
         }
     }
 
     @Transactional
     public ResponseEntity<?> deleteService(String serviceName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             LOGGER.info("Attempting to delete service");
 
             Service service = serviceRepository.findByNameForUpdate(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             // Ensure that the request user has the OWNER role
             if (requestingUser.getRole() != ServiceUserRole.OWNER) {
-                throw new RuntimeException("Only service users with OWNER role can delete services");
+                throw new AccessDeniedException("Only service users with OWNER role can delete services");
             }
 
             serviceRepository.delete(service);
@@ -737,11 +1020,26 @@ public class VaultService {
 
             LOGGER.info("Service successfully deleted");
             return ResponseEntity.ok("Service successfully deleted");
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to delete service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to delete service"));
         }
     }
 
@@ -760,10 +1058,10 @@ public class VaultService {
 
             LOGGER.debug("Service retrieval successful");
             return ResponseEntity.ok(serviceNames);
-        } catch (Exception ex) {
+        } catch(Exception ex) {
             LOGGER.error("Failed to get all services: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get all services"));
         }
     }
 
@@ -774,8 +1072,15 @@ public class VaultService {
         try {
             if(BOOTSTRAP_TOKEN.isBlank() || !BOOTSTRAP_TOKEN.equals(bootstrapToken)) {
                 LOGGER.error("Invalid bootstrap token");
-                return ResponseEntity.status(400).body(new ErrorResponse("Invalid bootstrap token"));
+                return ResponseEntity.status(403).body(new ErrorResponse("Invalid bootstrap token"));
             }
+
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+            if(file == null || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank())
+                throw new IllegalArgumentException("Env file is required");
 
             String fileExtension = file.getOriginalFilename().substring(file.getOriginalFilename().lastIndexOf(".") + 1);
             if (!fileExtension.equals("env")) {
@@ -825,13 +1130,16 @@ public class VaultService {
 
             LOGGER.info("Env file successfully bootstrapped");
             return ResponseEntity.ok("Env file successfully bootstrapped");
-        } catch (IllegalArgumentException ex) {
-            LOGGER.error("Failed to bootstrap env file: " + ex.getMessage());
-            return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
-        } catch (Exception ex) {
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to bootstrap env file: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(500).body(new ErrorResponse(ex.getMessage()));
+            return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to bootstrap env file: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to bootstrap env file"));
         }
     }
 
@@ -843,13 +1151,16 @@ public class VaultService {
         LOGGER.debug("Attempting to get all users for service");
 
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             if(requestingUser.getRole() != ServiceUserRole.OWNER && requestingUser.getRole() != ServiceUserRole.MANAGER)
-                throw new RuntimeException("Only service users with OWNER or MANAGER roles can view service users");
+                throw new AccessDeniedException("Only service users with OWNER or MANAGER roles can view service users");
 
             List<ServiceUserResponse> users = serviceUserRepository.findAllByServiceId(service.getId())
                     .stream()
@@ -858,10 +1169,22 @@ public class VaultService {
 
             LOGGER.debug("User list retrieval successful");
             return ResponseEntity.ok(users);
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get users by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get users by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get users by service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get users by service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get users by service"));
         }
     }
 
@@ -883,17 +1206,32 @@ public class VaultService {
         LOGGER.debug("Attempting to get current user's role");
 
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service with this name does not exist"));
+                    .orElseThrow(() -> new NoSuchElementException("Service with this name does not exist"));
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             LOGGER.debug("Successfully retrieved current user's role");
             return ResponseEntity.ok(requestingUser.getRole());
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            LOGGER.error("Failed to get current user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to get current user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("Failed to get current user role: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("Failed to get current user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to get current user role"));
         }
     }
 
@@ -905,34 +1243,43 @@ public class VaultService {
         LOGGER.info("Attempting to update user's role");
 
         try {
+            if(serviceUserRequest == null)
+                throw new IllegalArgumentException("User request is required");
+            if(serviceUserRequest.getServiceName() == null || serviceUserRequest.getServiceName().isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(serviceUserRequest.getUsername() == null || serviceUserRequest.getUsername().isBlank())
+                throw new IllegalArgumentException("Username is required");
+            if(serviceUserRequest.getRole() == null)
+                throw new IllegalArgumentException("Role is required");
+
             Service service = serviceRepository.findByNameForUpdate(serviceUserRequest.getServiceName())
-                    .orElseThrow(() -> new RuntimeException("Service with this name does not exist"));
+                    .orElseThrow(() -> new NoSuchElementException("Service with this name does not exist"));
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             // Ensure that the request user has the OWNER or MANAGER role
             if (requestingUser.getRole() != ServiceUserRole.OWNER && requestingUser.getRole() != ServiceUserRole.MANAGER) {
-                throw new RuntimeException("Only service users with OWNER or MANAGER roles can update user roles");
+                throw new AccessDeniedException("Only service users with OWNER or MANAGER roles can update user roles");
             }
 
             // Ensure only OWNER users can promote other users to OWNER
             if (serviceUserRequest.getRole() == ServiceUserRole.OWNER && requestingUser.getRole() != ServiceUserRole.OWNER) {
-                throw new RuntimeException("Only OWNERs can promote other users to OWNER");
+                throw new AccessDeniedException("Only OWNERs can promote other users to OWNER");
             }
 
             // Ensure the target user exists
             String userIdStr = authUtility.getUserId(serviceUserRequest.getUsername());
             if (userIdStr == null) {
-                throw new RuntimeException("Unable to retrieve user id");
+                throw new RestClientException("Unable to retrieve user id");
             }
             UUID userId = UUID.fromString(userIdStr);
 
             ServiceUser targetUser = serviceUserRepository.findByUserIdAndServiceId(userId, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Target user is not part of this service"));
+                    .orElseThrow(() -> new NoSuchElementException("Target user is not part of this service"));
 
             // If the target user is OWNER, requesting user must also be OWNER
             if(targetUser.getRole() == ServiceUserRole.OWNER && requestingUser.getRole() != ServiceUserRole.OWNER) {
-                throw new RuntimeException("Only OWNERs can change the roles of other OWNERs");
+                throw new AccessDeniedException("Only OWNERs can change the roles of other OWNERs");
             }
 
             // If the target user has an OWNER role, we must ensure that we're not removing the last OWNER from the service
@@ -942,7 +1289,7 @@ public class VaultService {
                         .count();
 
                 if (ownerCount <= 1) {
-                    throw new RuntimeException("Cannot remove the last OWNER from the service.");
+                    throw new IllegalArgumentException("Cannot remove the last OWNER from the service.");
                 }
             }
 
@@ -960,11 +1307,31 @@ public class VaultService {
 
             LOGGER.info("User role successfully updated");
             return ResponseEntity.ok("User role successfully updated");
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to update user role: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(RestClientException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new ErrorResponse("Unable to communicate with Auth service"));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to update user role: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to update user role"));
         }
     }
 
@@ -976,20 +1343,29 @@ public class VaultService {
         LOGGER.info("Attempting to add user to service");
 
         try {
+            if(serviceUserRequest == null)
+                throw new IllegalArgumentException("User request is required");
+            if(serviceUserRequest.getServiceName() == null || serviceUserRequest.getServiceName().isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(serviceUserRequest.getUsername() == null || serviceUserRequest.getUsername().isBlank())
+                throw new IllegalArgumentException("Username is required");
+            if(serviceUserRequest.getRole() == null)
+                throw new IllegalArgumentException("Role is required");
+
             Service service = serviceRepository.findByNameForUpdate(serviceUserRequest.getServiceName())
-                    .orElseThrow(() -> new RuntimeException("Service with this name does not exist"));
+                    .orElseThrow(() -> new NoSuchElementException("Service with this name does not exist"));
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             // Ensure that the request user has the OWNER role
             if (requestingUser.getRole() != ServiceUserRole.OWNER) {
-                throw new RuntimeException("Only service users with OWNER role can add users to services");
+                throw new AccessDeniedException("Only service users with OWNER role can add users to services");
             }
 
             // Ensure the target user exists
             String userIdStr = authUtility.getUserId(serviceUserRequest.getUsername());
             if (userIdStr == null) {
-                throw new RuntimeException("Unable to retrieve user id");
+                throw new RestClientException("Unable to retrieve user id");
             }
             UUID userId = UUID.fromString(userIdStr);
 
@@ -1010,11 +1386,31 @@ public class VaultService {
 
             LOGGER.info("User successfully added to service");
             return ResponseEntity.ok("User successfully added to service");
-        } catch (Exception ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add user to service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add user to service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to add user to service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(RestClientException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add user to service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new ErrorResponse("Unable to communicate with Auth service"));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to add user to service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to add user to service"));
         }
     }
 
@@ -1026,24 +1422,31 @@ public class VaultService {
         LOGGER.info("Attempting to delete user from service");
 
         try {
+            if(serviceUserRequest == null)
+                throw new IllegalArgumentException("User request is required");
+            if(serviceUserRequest.getServiceName() == null || serviceUserRequest.getServiceName().isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(serviceUserRequest.getUsername() == null || serviceUserRequest.getUsername().isBlank())
+                throw new IllegalArgumentException("Username is required");
+
             Service service = serviceRepository.findByNameForUpdate(serviceUserRequest.getServiceName())
-                    .orElseThrow(() -> new RuntimeException("Service with this name does not exist"));
+                    .orElseThrow(() -> new NoSuchElementException("Service with this name does not exist"));
 
             ServiceUser requestingUser = getRequestingUser(service);
 
             // Ensure the target user exists
             String userIdStr = authUtility.getUserId(serviceUserRequest.getUsername());
             if (userIdStr == null) {
-                throw new RuntimeException("Unable to retrieve user id");
+                throw new RestClientException("Unable to retrieve user id");
             }
             UUID userId = UUID.fromString(userIdStr);
 
             ServiceUser targetUser = serviceUserRepository.findByUserIdAndServiceId(userId, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Target user is not part of this service"));
+                    .orElseThrow(() -> new NoSuchElementException("Target user is not part of this service"));
 
             // Check if the requesting user is either attempting to remove self or is an OWNER
             if(!requestingUser.getUserId().equals(targetUser.getUserId()) && requestingUser.getRole() != ServiceUserRole.OWNER) {
-                throw new RuntimeException("Only OWNER users can remove others");
+                throw new AccessDeniedException("Only OWNER users can remove others");
             }
 
             // If the target user has an OWNER role, we must ensure that we're not removing the last OWNER from the service
@@ -1053,14 +1456,14 @@ public class VaultService {
                         .count();
 
                 if (ownerCount <= 1) {
-                    throw new RuntimeException("Cannot remove the last OWNER from the service.");
+                    throw new IllegalArgumentException("Cannot remove the last OWNER from the service.");
                 }
             }
 
             int deletedCount = serviceUserRepository.deleteServiceUser(userId, service.getId());
 
             if(deletedCount == 0)
-                throw new RuntimeException("User was not successfully deleted from service");
+                throw new IllegalStateException("User was not successfully deleted from service");
 
 
             sendTelemetryEvent("vault-delete-user-from-service", Map.of(
@@ -1071,11 +1474,31 @@ public class VaultService {
             );
             LOGGER.info("User successfully deleted from service");
             return ResponseEntity.ok("User successfully deleted from service");
-        } catch(RuntimeException ex) {
+        } catch(AccessDeniedException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(403).body(new ErrorResponse(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to delete user from service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(RestClientException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new ErrorResponse("Unable to communicate with Auth service"));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to delete user from service"));
         }
     }
 
@@ -1087,16 +1510,22 @@ public class VaultService {
         LOGGER.info("Attempting to delete user from all services");
 
         try {
+            if(serviceUserRequest == null)
+                throw new IllegalArgumentException("User request is required");
+            if(serviceUserRequest.getUsername() == null || serviceUserRequest.getUsername().isBlank())
+                throw new IllegalArgumentException("Username is required");
+
             // Ensure the target user exists
             String userIdStr = authUtility.getUserId(serviceUserRequest.getUsername());
             if (userIdStr == null) {
-                throw new RuntimeException("Unable to retrieve user id");
+                throw new RestClientException("Unable to retrieve user id");
             }
             UUID userId = UUID.fromString(userIdStr);
 
             List<Service> services = serviceUserRepository.findServicesByUserIdForUpdate(userId);
 
             List<Map<String, String>> errors = new ArrayList<>();
+            int errorStatus = 400;
             List<Service> servicesToDelete = new ArrayList<>();
             boolean authService = jwtUtility.isAuthService();
 
@@ -1107,8 +1536,11 @@ public class VaultService {
                             return null;
                         });
 
-                if(targetUser == null)
+                if(targetUser == null) {
+                    if(errorStatus != 403)
+                        errorStatus = 404;
                     continue;
+                }
 
                 if(!authService) {
                     ServiceUser requestingUser = serviceUserRepository.findByUserIdAndServiceId(UUID.fromString(jwtUtility.extractId()), service.getId())
@@ -1117,12 +1549,15 @@ public class VaultService {
                                 return null;
                             });
 
-                    if(requestingUser == null)
+                    if(requestingUser == null) {
+                        errorStatus = 403;
                         continue;
+                    }
 
                 // Check if the requesting user is either attempting to remove self or is an OWNER
                     if(!requestingUser.getUserId().equals(targetUser.getUserId()) && requestingUser.getRole() != ServiceUserRole.OWNER) {
                         errors.add(Map.of(service.getName(), "Only OWNER users can remove others"));
+                        errorStatus = 403;
                         continue;
                     }
                 }
@@ -1146,7 +1581,7 @@ public class VaultService {
             // If there were errors, return
             if(!errors.isEmpty()) {
                 LOGGER.error("Error when trying to remove user from all services");
-                return ResponseEntity.status(400).body(errors);
+                return ResponseEntity.status(errorStatus).body(errors);
             }
 
             for(Service service : servicesToDelete)
@@ -1165,11 +1600,26 @@ public class VaultService {
 
             LOGGER.info("User successfully deleted from all services");
             return ResponseEntity.ok("User successfully deleted from all services");
-        } catch(RuntimeException ex) {
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from all services: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to delete user from all services: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(RestClientException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from all services: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new ErrorResponse("Unable to communicate with Auth service"));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to delete user from all services: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to delete user from all services"));
         }
     }
 
@@ -1183,11 +1633,14 @@ public class VaultService {
         try {
             if(BOOTSTRAP_TOKEN.isBlank() || !BOOTSTRAP_TOKEN.equals(bootstrapToken)) {
                 LOGGER.error("Invalid bootstrap token");
-                return ResponseEntity.status(400).body(new ErrorResponse("Invalid bootstrap token"));
+                return ResponseEntity.status(403).body(new ErrorResponse("Invalid bootstrap token"));
             }
 
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service with this name does not exist"));
+                    .orElseThrow(() -> new NoSuchElementException("Service with this name does not exist"));
 
             if(serviceUserRepository.findByUserIdAndServiceId(UUID.fromString(jwtUtility.extractId()), service.getId()).isPresent())
                 return ResponseEntity.status(409).body(
@@ -1208,15 +1661,31 @@ public class VaultService {
 
             LOGGER.info("User successfully bootstrapped to service");
             return ResponseEntity.ok("User successfully bootstrapped to service");
-        } catch (Exception ex) {
+        } catch(NoSuchElementException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to bootstrap user to service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             LOGGER.error("Failed to bootstrap user to service: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            LOGGER.error("Failed to bootstrap user to service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("Failed to bootstrap user to service"));
         }
     }
 
     public ResponseEntity<?> cicdGet(String serviceName, String environmentName) {
         try {
+            if(serviceName == null || serviceName.isBlank())
+                throw new IllegalArgumentException("Service name is required");
+            if(environmentName == null || environmentName.isBlank())
+                throw new IllegalArgumentException("Environment name is required");
+
             LOGGER.info("Attempting to CICD get");
 
             // Get the API token from the header
@@ -1232,14 +1701,14 @@ public class VaultService {
                 return ResponseEntity.status(403).body(new ErrorResponse("Invalid CICD request token"));
 
             Service service = serviceRepository.findByName(serviceName)
-                    .orElseThrow(() -> new RuntimeException("Service not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Service not found"));
 
             Environment environment = environmentRepository.findByNameAndServiceId(environmentName, service.getId())
-                    .orElseThrow(() -> new RuntimeException("Environment not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Environment not found"));
 
             List<Variable> variables = variableRepository.findByEnvironmentId(environment.getId());
             if(variables.isEmpty()) {
-                throw new RuntimeException("No environment variables found");
+                throw new IllegalArgumentException("No environment variables found");
             }
 
             String envFile = "";
@@ -1250,10 +1719,18 @@ public class VaultService {
 
             LOGGER.info("CICD get success");
             return ResponseEntity.ok(envFile);
-        } catch (Exception ex) {
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("CICD get failure: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new ErrorResponse(ex.getMessage()));
+        } catch(IllegalArgumentException ex) {
             LOGGER.error("CICD get failure: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
             return ResponseEntity.status(400).body(new ErrorResponse(ex.getMessage()));
+        } catch(Exception ex) {
+            LOGGER.error("CICD get failure: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new ErrorResponse("CICD get failure"));
         }
     }
 
