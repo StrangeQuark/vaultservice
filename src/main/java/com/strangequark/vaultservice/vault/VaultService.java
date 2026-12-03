@@ -100,8 +100,11 @@ public class VaultService {
             return;
 
         for(Service service : serviceUserRepository.findServicesWithoutUsers()) {
-            service.addUser(new ServiceUser(service, UUID.fromString(superUserId), ServiceUserRole.OWNER));
-            serviceRepository.save(service);
+            serviceUserRepository.save(new ServiceUser(
+                    service,
+                    UUID.fromString(superUserId),
+                    ServiceUserRole.OWNER
+            ));
         }
     }
 
