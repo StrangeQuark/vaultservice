@@ -38,7 +38,7 @@ public class Variable {
     @Convert(converter = StringEncryptDecryptConverter.class)
     private String key;
 
-    @Column(name = "var_value")
+    @Column(name = "var_value", columnDefinition = "TEXT")
     @Convert(converter = StringEncryptDecryptConverter.class)
     private String value;
 
